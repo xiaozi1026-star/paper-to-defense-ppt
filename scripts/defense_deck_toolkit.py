@@ -14,7 +14,7 @@
 #   "fonttools>=4.0.0",
 # ]
 # ///
-"""Unified Orchestrator, Pinned Open-Source Engine Bootstrapper & QA CLI for `paper-to-defense-ppt` (v0.3).
+"""Unified Orchestrator, Pinned Open-Source Engine Bootstrapper & QA CLI for `paper-to-defense-ppt` (v1.0.0).
 
 Standing on upstream open-source giants (pinned to verified Git commit SHAs by default):
   - `hugohe3/ppt-master` (MIT): SVG -> native DrawingML/OMML, `.pptx` template import, vector PDF/table extraction
@@ -655,6 +655,7 @@ def _write_shared_primitives(
 
     tokens = {
         "template_overlay_mode": template_mode,
+        "template_pptx": template_summary.get("source_template", "") if template_summary else "",
         "canvas": {"width": 1280, "height": 720, "px_to_pt_factor": 0.75},
         "safe_zone": safe_zone,
         "typography_px": {
@@ -674,11 +675,11 @@ def _write_shared_primitives(
     tokens_path = prim_dir / "design_tokens.json"
     tokens_path.write_text(json.dumps(tokens, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    y_top = safe_zone["master_top_reserved_px"] + 20 if template_mode else 20
+    y_top = safe_zone["master_top_reserved_px"] + 12 if template_mode else 20
     y_kicker = y_top + 22
     y_title = y_top + 72
     y_div = y_top + 94
-    y_card = safe_zone["y_content_top"]
+    y_card = max(safe_zone["y_content_top"], y_top + 110)
     y_foot = safe_zone["y_footer_top"]
 
     # CRITICAL FIX: When inheriting an official `.pptx` Slide Master, NEVER draw an opaque 1280x720 background rect
@@ -706,7 +707,7 @@ def _write_shared_primitives(
     <rect x="56" y="{y_card}" width="568" height="220" rx="10" fill="{pal['card_bg']}" stroke="{pal['card_border']}" stroke-width="1.2"/>
     <rect x="56" y="{y_card}" width="6" height="220" rx="3" fill="{pal['secondary']}"/>
     <text x="80" y="{y_card + 46}" font-size="24" font-weight="bold" fill="{pal['primary']}">Module Header (24px = 18pt)</text>
-    <text x="80" y="{y_card + 86}" font-size="19" fill="{pal['body_text']}">Concise 3-second visual anchor phrase (19px = 14.25pt)</text>
+    <text x="80" y="{y_card + 86}" font-size="19" fill="{pal['body_text']}">Concise 3-second visual anchor (19px = 14pt)</text>
   </g>
 
   <g id="footer" data-pptx-bounds="56 {y_foot} 1168 36">
@@ -717,6 +718,121 @@ def _write_shared_primitives(
 """
     (prim_dir / "slide_skeleton.svg").write_text(skeleton_svg, encoding="utf-8")
     return tokens_path
+
+
+def _graft_compiled_deck_onto_template(compiled_pptx: Path, template_pptx: Path, out_pptx: Path) -> dict[str, Any]:
+    """Graft compiled transparent-overlay native shapes & notes onto `<template_pptx>`'s real OOXML Slide Master.
+
+    Preserves 100% of the official `.pptx` Slide Master, Theme, Master/Layout logos, AND any top/bottom
+    non-placeholder banner shapes placed on the template's sample slide, while remapping image/hyperlink rIds.
+    """
+    import copy
+    import io
+    from pptx import Presentation  # type: ignore
+
+    R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+    base_prs = Presentation(str(template_pptx))
+    src_prs = Presentation(str(compiled_pptx))
+    sh = float(base_prs.slide_height or 6858000)
+
+    # 1. Capture any non-placeholder top/bottom banner shapes placed directly on sample slide 1 of the template
+    sample_chrome_els: list[tuple[Any, Any]] = []
+    if len(base_prs.slides) > 0:
+        sample_sl = base_prs.slides[0]
+        for shp in sample_sl.shapes:
+            if getattr(shp, "is_placeholder", False):
+                continue
+            top_720 = ((getattr(shp, "top", 0) or 0) / sh) * 720.0
+            h_720 = ((getattr(shp, "height", 0) or 0) / sh) * 720.0
+            bot_720 = top_720 + h_720
+            if h_720 <= 500 and (top_720 < 125 or bot_720 > 595):
+                sample_chrome_els.append((copy.deepcopy(shp._element), sample_sl.part))
+
+    # 2. Pick cleanest layout (prefer 'blank' or layout with fewest placeholders)
+    chosen_layout = base_prs.slide_layouts[0]
+    best_ph_count = 999
+    for ly in base_prs.slide_layouts:
+        ph_cnt = len(ly.placeholders)
+        if "blank" in (ly.name or "").lower() or "空白" in (ly.name or ""):
+            chosen_layout = ly
+            break
+        if ph_cnt < best_ph_count:
+            best_ph_count = ph_cnt
+            chosen_layout = ly
+
+    # 3. Drop sample slides from `base_prs` while keeping SlideMaster, SlideLayouts & Theme intact
+    sld_id_lst = base_prs.slides._sldIdLst
+    for sld_id in list(sld_id_lst):
+        r_id = sld_id.get(f"{{{R_NS}}}id") or getattr(sld_id, "rId", "")
+        if r_id:
+            try:
+                base_prs.part.drop_rel(r_id)
+            except Exception:
+                pass
+        sld_id_lst.remove(sld_id)
+
+    def _clone_element_with_rels(el_copy: Any, src_part: Any, dst_part: Any, next_id_box: list[int]) -> Any:
+        # Re-assign unique cNvPr shape ids on destination slide
+        for cnv in el_copy.iter():
+            if cnv.tag.endswith("}cNvPr") and "id" in cnv.attrib:
+                cnv.set("id", str(next_id_box[0]))
+                next_id_box[0] += 1
+
+        # Remap all `r:embed`, `r:link`, `r:id` relationship attributes
+        for node in el_copy.iter():
+            for attr_k, old_rid in list(node.attrib.items()):
+                if not attr_k.startswith(f"{{{R_NS}}}") or not old_rid:
+                    continue
+                if old_rid not in src_part.rels:
+                    continue
+                rel = src_part.rels[old_rid]
+                if rel.is_external:
+                    new_rid = dst_part.relate_to(rel.target_ref, rel.reltype, is_external=True)
+                    node.set(attr_k, new_rid)
+                elif "image" in rel.reltype:
+                    _, new_rid = dst_part.get_or_add_image_part(io.BytesIO(rel.target_part.blob))
+                    node.set(attr_k, new_rid)
+                else:
+                    new_rid = dst_part.relate_to(rel.target_part, rel.reltype)
+                    node.set(attr_k, new_rid)
+        return el_copy
+
+    grafted_count = 0
+    for src_slide in src_prs.slides:
+        dst_slide = base_prs.slides.add_slide(chosen_layout)
+        # Remove empty layout placeholders so 'Click to add title' boxes do not appear underneath
+        for ph in list(dst_slide.placeholders):
+            ph._element.getparent().remove(ph._element)
+
+        sp_tree = dst_slide.shapes._spTree
+        next_id = [100]
+
+        # Layer 1 (Bottom): Any sample-slide banner/footer chrome from the university template
+        for chrome_el, chrome_part in sample_chrome_els:
+            cloned_chrome = _clone_element_with_rels(copy.deepcopy(chrome_el), chrome_part, dst_slide.part, next_id)
+            sp_tree.append(cloned_chrome)
+
+        # Layer 2 (Top): Compiled native DrawingML shapes, connectors, tables & OMML equations
+        for src_shp in src_slide.shapes:
+            cloned_shp = _clone_element_with_rels(
+                copy.deepcopy(src_shp._element), src_slide.part, dst_slide.part, next_id
+            )
+            sp_tree.append(cloned_shp)
+
+        if src_slide.has_notes_slide and src_slide.notes_slide.notes_text_frame:
+            n_txt = src_slide.notes_slide.notes_text_frame.text
+            if n_txt:
+                dst_slide.notes_slide.notes_text_frame.text = n_txt
+        grafted_count += 1
+
+    out_pptx.parent.mkdir(parents=True, exist_ok=True)
+    base_prs.save(str(out_pptx))
+    return {
+        "grafted_slide_count": grafted_count,
+        "preserved_sample_chrome_shapes": len(sample_chrome_els),
+        "layout_used": chosen_layout.name,
+    }
 
 
 def _stage_template_workspace_strict(pm_root: Path, project_dir: Path, imp_ws: Path) -> Path:
@@ -877,7 +993,7 @@ def _extract_page_vector_figures(
     dpi: int,
     min_pt_size: float = 72.0,
 ) -> list[dict[str, Any]]:
-    """Stand on PyMuPDF's native `page.cluster_drawings()` to crop LaTeX/TikZ/Matplotlib vector figures!"""
+    """Stand on PyMuPDF's `page.cluster_drawings()` + adjacent axis-label text absorption (`get_text('blocks')`)!"""
     if not hasattr(page, "cluster_drawings"):
         return []
     try:
@@ -886,22 +1002,49 @@ def _extract_page_vector_figures(
         return []
 
     pw, ph = float(page.rect.width), float(page.rect.height)
+    # Extract text blocks `(x0, y0, x1, y1, text, block_no, block_type)` to absorb Matplotlib/TikZ axis labels
+    raw_blocks = page.get_text("blocks") or []
+    caption_re = re.compile(r"^\s*(Figure|Fig\.|Table|Scheme|Algorithm|图\s*\d|表\s*\d)\b", flags=re.IGNORECASE)
+    axis_label_blocks: list[Any] = []
+    for blk in raw_blocks:
+        if len(blk) >= 7 and blk[6] != 0:
+            continue
+        b_txt = re.sub(r"\s+", " ", str(blk[4])).strip()
+        if not b_txt or len(b_txt) > 90 or caption_re.match(b_txt):
+            continue
+        br = pymupdf.Rect(blk[:4])
+        if br.width < pw * 0.85 and br.height < 48.0:
+            axis_label_blocks.append(br)
+
     zoom = max(dpi, 220) / 72.0
     mat = pymupdf.Matrix(zoom, zoom)
     saved: list[dict[str, Any]] = []
 
     for c_idx, rect in enumerate(clusters, start=1):
         r = pymupdf.Rect(rect)
-        # Skip tiny table rules/underlines AND full-page decorative border frames
         if r.width < min_pt_size or r.height < min_pt_size * 0.7:
             continue
         if r.width > pw * 0.95 and r.height > ph * 0.92:
             continue
+
+        # Iteratively absorb adjacent short axis titles, tick numbers & legends within 28pt halo
+        merged = pymupdf.Rect(r)
+        for _ in range(2):
+            halo = pymupdf.Rect(
+                max(0.0, merged.x0 - 28.0),
+                max(0.0, merged.y0 - 20.0),
+                min(pw, merged.x1 + 24.0),
+                min(ph, merged.y1 + 28.0),
+            )
+            for br in axis_label_blocks:
+                if halo.intersects(br):
+                    merged |= br
+
         padded = pymupdf.Rect(
-            max(0.0, r.x0 - 6.0),
-            max(0.0, r.y0 - 6.0),
-            min(pw, r.x1 + 6.0),
-            min(ph, r.y1 + 6.0),
+            max(0.0, merged.x0 - 8.0),
+            max(0.0, merged.y0 - 8.0),
+            min(pw, merged.x1 + 8.0),
+            min(ph, merged.y1 + 8.0),
         )
         pix = page.get_pixmap(matrix=mat, clip=padded, alpha=False)
         out_path = vec_dir / f"{stem}_p{pno:03d}_vec{c_idx:02d}.png"
@@ -1964,6 +2107,14 @@ def _export_slides_via_libreoffice(pptx_path: Path, slides_dir: Path, width: int
     return exported
 
 
+def _iter_all_shapes(shapes_container: Any):
+    """Recursively yield all shapes on a slide, descending into `GroupShape`s (`p:grpSp`)."""
+    for shp in shapes_container:
+        yield shp
+        if hasattr(shp, "shapes"):
+            yield from _iter_all_shapes(shp.shapes)
+
+
 def _inspect_pptx_structure(pptx_path: Path) -> dict[str, Any]:
     from pptx import Presentation  # type: ignore
 
@@ -1988,13 +2139,15 @@ def _inspect_pptx_structure(pptx_path: Path) -> dict[str, Any]:
                     f"Shape '{shape.name}' bounds exceed canvas: "
                     f"left={left/sw:.2f}W, top={top/sh:.2f}H, right={(left+w)/sw:.2f}W, bottom={(top+h)/sh:.2f}H"
                 )
+        all_shps = list(_iter_all_shapes(slide.shapes))
+        for shape in all_shps:
             if getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip():
                 text_boxes += 1
                 total_chars += len(shape.text_frame.text.strip())
         slides_report.append(
             {
                 "slide": idx,
-                "shapes_total": len(slide.shapes),
+                "shapes_total": len(all_shps),
                 "editable_text_shapes": text_boxes,
                 "char_count": total_chars,
                 "warnings": warnings,
@@ -2215,15 +2368,27 @@ def cmd_compile_deck(args: argparse.Namespace) -> int:
         pm_root = Path(engine_info["root"])
         pm_scripts = pm_root / "scripts"
 
-        has_template = bool(args.template) or (project_dir / "templates").is_dir()
-        if args.template:
-            tpl_file = Path(args.template).resolve()
-            if not tpl_file.is_file():
-                print(f"Error: Template .pptx not found: {tpl_file}", file=sys.stderr)
+        # Auto-recover `--template` saved by `init-project` in `primitives/design_tokens.json` if omitted here
+        resolved_tpl_str = args.template.strip()
+        if not resolved_tpl_str:
+            tokens_cand = project_dir / "primitives" / "design_tokens.json"
+            if tokens_cand.is_file():
+                try:
+                    tok_obj = json.loads(tokens_cand.read_text(encoding="utf-8"))
+                    if tok_obj.get("template_pptx"):
+                        resolved_tpl_str = str(tok_obj["template_pptx"])
+                except Exception:
+                    pass
+
+        resolved_tpl_file: Path | None = None
+        if resolved_tpl_str:
+            resolved_tpl_file = Path(resolved_tpl_str).resolve()
+            if not resolved_tpl_file.is_file():
+                print(f"Error: Template .pptx not found: {resolved_tpl_file}", file=sys.stderr)
                 return 1
             try:
                 tpl_ws = project_dir / "_imported_template_ws"
-                template_summary = import_template_internal(tpl_file, tpl_ws)
+                template_summary = import_template_internal(resolved_tpl_file, tpl_ws)
                 mat_ws = _stage_template_workspace_strict(pm_root, project_dir, tpl_ws)
                 template_summary["materialized_workspace"] = str(mat_ws)
             except Exception as exc:
@@ -2277,9 +2442,8 @@ def cmd_compile_deck(args: argparse.Namespace) -> int:
             print(f"Pre-compile quality gates failed. Details written to: {rep}", file=sys.stderr)
             return 1
 
-        compile_args = [str(project_dir), "--quick-generate", "--native-charts-and-tables", "-o", str(out_pptx)]
-        if has_template and (project_dir / "templates").is_dir():
-            compile_args.extend(["--pptx-structure", "template"])
+        raw_pptx = (out_pptx.parent / f"{out_pptx.stem}._raw_svg.pptx") if resolved_tpl_file else out_pptx
+        compile_args = [str(project_dir), "--quick-generate", "--native-charts-and-tables", "-o", str(raw_pptx)]
         if has_notes:
             compile_args.append("--with-notes")
 
@@ -2289,9 +2453,18 @@ def cmd_compile_deck(args: argparse.Namespace) -> int:
             engine_root=pm_root,
             required_imports=ENGINE_SPECS["ppt-master"]["required_imports"],
         )
-        if c_rc != 0 or not out_pptx.is_file():
+        if c_rc != 0 or not raw_pptx.is_file():
             print(f"Error compiling PPTX via svg_to_pptx.py: {c_err or c_out}", file=sys.stderr)
             return 1
+
+        if resolved_tpl_file:
+            try:
+                graft_info = _graft_compiled_deck_onto_template(raw_pptx, resolved_tpl_file, out_pptx)
+                if template_summary is not None:
+                    template_summary["ooxml_graft"] = graft_info
+            finally:
+                if raw_pptx.is_file() and raw_pptx != out_pptx:
+                    raw_pptx.unlink(missing_ok=True)
 
         if slides_notes:
             inject_notes_into_pptx(out_pptx, slides_notes)
@@ -2398,13 +2571,28 @@ def _extract_tables_from_markdown(text: str, source_name: str) -> list[dict[str,
     return tables
 
 
+def _expand_latex_multicolumns(row_str: str) -> str:
+    """Expand `\\multicolumn{k}{align}{label}` into `k` '&'-separated cells so column indices stay aligned."""
+    pattern = re.compile(r"\\multicolumn\{(\d+)\}\{[^}]*\}\{([^{}]*)\}")
+    while True:
+        m = pattern.search(row_str)
+        if not m:
+            break
+        span = max(1, int(m.group(1)))
+        label = m.group(2).strip()
+        replacement = " & ".join([label] * span)
+        row_str = row_str[: m.start()] + replacement + row_str[m.end() :]
+    return row_str
+
+
 def _extract_tables_from_latex(tex_text: str, source_name: str) -> list[dict[str, Any]]:
     tables: list[dict[str, Any]] = []
     for m in re.finditer(r"\\begin\{tabular\*?\}\{[^}]*\}(.*?)\\end\{tabular\*?\}", tex_text, flags=re.DOTALL):
-        body = re.sub(r"\\(?:toprule|midrule|bottomrule|hline|cline\{[^}]*\})", "", m.group(1))
+        body = re.sub(r"\\(?:toprule|midrule|bottomrule|hline|cmidrule(?:\([^)]*\))?\{[^}]*\}|cline\{[^}]*\})", "", m.group(1))
         rows: list[list[str]] = []
         for raw_row in body.split(r"\\"):
-            clean_r = re.sub(r"\\(?:textbf|textit|underline|mathrm)\{([^}]*)\}", r"\1", raw_row)
+            expanded_r = _expand_latex_multicolumns(raw_row)
+            clean_r = re.sub(r"\\(?:textbf|textit|underline|mathrm)\{([^}]*)\}", r"\1", expanded_r)
             clean_r = clean_r.replace("$", "").strip()
             if not clean_r or "&" not in clean_r:
                 continue
@@ -2437,9 +2625,32 @@ def _read_doc_text_and_tables(path: Path) -> tuple[str, list[dict[str, Any]]]:
     if ext == ".pdf":
         pymupdf = _load_pymupdf()
         doc = pymupdf.open(str(path))
-        chunks = [page.get_text("text") for page in doc]
+        chunks: list[str] = []
+        pdf_tables: list[dict[str, Any]] = []
+        for p_idx, page in enumerate(doc, start=1):
+            chunks.append(page.get_text("text"))
+            if hasattr(page, "find_tables"):
+                try:
+                    tf = page.find_tables()
+                    for t_idx, tab in enumerate(tf.tables, start=1):
+                        extracted = tab.extract() or []
+                        cleaned_rows = [
+                            [re.sub(r"\s+", " ", (c or "")).strip() for c in row]
+                            for row in extracted
+                            if any((c or "").strip() for c in row)
+                        ]
+                        if len(cleaned_rows) >= 2:
+                            pdf_tables.append(
+                                {
+                                    "source": f"{path.name}#p{p_idx}_table{t_idx}",
+                                    "headers": cleaned_rows[0],
+                                    "rows": cleaned_rows[1:],
+                                }
+                            )
+                except Exception:
+                    pass
         doc.close()
-        return "\n".join(chunks), []
+        return "\n".join(chunks), pdf_tables
     txt = path.read_text(encoding="utf-8")
     return txt, _extract_tables_from_markdown(txt, path.name)
 
@@ -2455,7 +2666,7 @@ def _read_pptx_carriers_and_tables(pptx_path: Path) -> tuple[dict[str, str], dic
     for idx, slide in enumerate(prs.slides, start=1):
         key = f"slide_{idx:02d}"
         s_chunks: list[str] = []
-        for shape in slide.shapes:
+        for shape in _iter_all_shapes(slide.shapes):
             if getattr(shape, "has_text_frame", False):
                 txt = shape.text_frame.text.strip()
                 if txt:
