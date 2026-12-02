@@ -10,20 +10,21 @@
 
 ---
 
-## 核心工程机制（v0.2）
+## 核心工程机制（v0.3）
 
-1. **锁定 Commit SHA 的多引擎真实路由与高校 `.pptx` 母版继承**：
-   - `ensure-engines` 优先复用本机已有引擎目录；缺失时按预设的验证 Commit SHA 拉取并校验 `HEAD` 一致性，配合顶部完整 PEP 723 依赖头支持 `uv run` 隔离环境直接运行。
-   - `compile-deck` 真实接通双后端路由：`--engine svg` 调用 `ppt-master` 编译复杂机制拓扑图、原生 OMML 公式并通过 `--template <school.pptx>`（联动 `pptx_template_import.py` 与 `apply_template.py`）继承院校官方 `.pptx` 母版与主题色；`--engine html` 调用 `html-to-pptx` 编译现代网格对比卡片并产出双栏审计图；`list-presets` 解析 `frontend-slides` 样式库。
-2. **原论文内嵌子图无损提取 + 矢量图/三线表解析（`extract-pdf-manifest`）**：
-   - 自动遍历 PDF 交叉引用表无损导出高清内嵌科研原图（过滤小图标），可选联动 `ppt-master` 的 `pdf_to_md.py --render-vector-figures` 抽取矢量绘制区与去重 Markdown 表格，同时按代码命名特征（`snake_case` / `camelCase` / 指标缩写）输出每页标识符指纹，防止多课题附件混贴。
+1. **锁定 Commit SHA 的双引擎同标准门禁与高校 `.pptx` 母版自适应透明叠加**：
+   - `ensure-engines` 会校验本机已有引擎目录的真实 `git rev-parse HEAD` 是否与验证过的 `pinned_sha` 一致；缺失时按固定 Commit SHA 浅拉取，配合顶部 PEP 723 依赖头与 `uv run --with-requirements` 自动隔离拉起子引擎依赖（如 HTML 引擎所需的 `playwright` / `lxml` / `fonttools`）。
+   - `compile-deck` 对 `--engine svg`（`ppt-master`）与 `--engine html`（`html-to-pptx`）执行**完全对等的前置字号/字密门禁与后置 `visual-qa` 越界拼图巡检**。
+   - 传入 `--template <school.pptx>` 时，`import-template` 自动扫描学校母版顶栏校徽/底栏装饰的几何高度重算 `safe_zone`，并将 `primitives/slide_skeleton.svg` 自动切换为**无底色透明叠加层（`data-template-overlay="true"`）**，杜绝不透明背景矩形遮挡学校官方母版。
+2. **原论文位图 + LaTeX 矢量图双通道提取与三线表解析（`extract-pdf-manifest`）**：
+   - 同时通过 PDF `xref` 无损导出内嵌位图（`embedded_figures/`）并调用 `PyMuPDF` 原生 `page.cluster_drawings()` 聚类高分裁剪 LaTeX / TikZ / Matplotlib 纯矢量插图（`vector_figures/`）；开启 `--extract-tables-and-vectors` 时显式联动 `ppt-master` 的 `pdf_to_md.py` 抽取去重 Markdown 三线表（任何子进程非零退出码均显式报错，绝不静默吞错）。
 3. **单一讲稿源（SSOT）自动双向派生（`sync-script` / `compile-deck --script-md`）**：
-   - 全程**只维护唯一一份 `speech_script.md`**（含每页时间预算、`【手势/停顿提示】` 与末尾问答预案）。编译时脚本自动剥离舞台动作提示与问答章节，生成纯净提词文本注入 `.pptx` 演讲者备注栏，同时导出琥珀色斜体标示动作提示的 `12pt` 讲台打印版 `.docx`，节省一半输出 Token 且从根源上消除备注与讲稿不一致。
+   - 全程**只维护唯一一份 `speech_script.md`**（含每页时间预算、`【手势/停顿提示】` 与末尾问答预案）。编译时脚本自动剥离舞台动作提示与问答章节，生成纯净提词文本注入 `.pptx` 演讲者备注栏，同时导出琥珀色斜体标示动作提示的 `12pt` 讲台打印版 `.docx`。
 4. **双前置人工确认门禁 + 共享组件原语防拼盘（`init-project`）**：
-   - 强制先确认秒级配速大纲，再挑全片最复杂的一页试制 **1 页原生 `.pptx` + `1920×1080` 实拍图 + 单页讲稿**。样板获批后，`init-project` 将色板、安全边距、圆角与字号写入 `primitives/design_tokens.json` 与 `slide_skeleton.svg`，多子智能体分章节并行写 SVG 时共享同一套几何骨架，避免视觉拼盘感。
-5. **抗绕过的投影字号审查（`audit-typography`）与跨学科真值门禁（`audit-consistency`）**：
-   - 字号审查同时解析行内样式、`<style>` 类/标签选择器以及祖先 `<g transform="scale(...) / matrix(...)">` 累积缩放，按**可见字符数加权中位数**核验正文下限（`≥ 18px / 13.5pt`，全片绝对底线 `≥ 14px / 10.5pt`），杜绝靠几个大号短标签掩盖大段小字。
-   - 一致性门禁支持多文件 `.tex` 递归展开 `\input{}`、千分位与四舍五入/百分比等价匹配（如原稿 `0.0843` 自动匹配幻灯片/口播中的 `0.084` 或 `8.4%`），覆盖理工/AI（`mAP / F1 / BLEU / NDCG / AUROC / Acc / RMSE`）、生物医学（`HR / OR / RR / n`）与社科实证（`N`）核心锚点——一旦样本量或核心指标与原稿失配，直接返回退出码 `1` 阻断交付。
+   - 强制先确认秒级配速大纲，再挑全片最复杂的一页试制 **1 页原生 `.pptx` + `1920×1080` 实拍图 + 单页讲稿**。样板获批后锁入 `primitives/design_tokens.json` 与 `slide_skeleton.svg`，多子智能体并行写分页时共享同一套几何骨架。
+5. **全选择器/XML `tail` 投影字号审查（`audit-typography`）与二维表格行归属核对（`audit-consistency`）**：
+   - 字号审查支持 SVG（`1280×720`，`×0.75`）与 HTML（`1920×1080`，`×0.5`）双画布，完整解析后代 CSS 选择器（如 `.card text`）、祖先 `scale()/matrix()` 累积缩放及 XML 闭合标签后的 `child.tail` 文本，按**可见字符数加权中位数**严卡正文下限（`≥ 13.5pt`）与全片底线（`≥ 10.5pt`）。
+   - 一致性门禁采用**严格单向百分比换算**（仅百分数列或带 `%` 值才匹配原稿小数，杜绝 `RMSE = 0.25` 误匹配原文整数 `25`），同时直接解析 `.pptx` / `.docx` / `.tex` / Markdown 的**二维表格单元格与行名归属**——无论是无等号单元格篡改数值，还是把 Baseline 行的指标张冠李戴贴到 Ours 行，均直接返回退出码 `1` 阻断交付。
 
 ---
 
