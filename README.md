@@ -1,8 +1,13 @@
 # Paper-to-Defense-PPT
 
+[![CI](https://github.com/xiaozi1026-star/paper-to-defense-ppt/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaozi1026-star/paper-to-defense-ppt/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](scripts/defense_deck_toolkit.py)
 [![Agent Skill](https://img.shields.io/badge/Agent-Claude%20Code%20%7C%20Antigravity%20%7C%20Cursor%20%7C%20Codex-6f42c1.svg)](SKILL.md)
+
+<p align="center">
+  <img src="assets/hero_showcase.png" width="100%" alt="Paper-to-Defense-PPT Pipeline: Paper & Vector Assets -> Native Editable PPTX -> SSOT Script & Q&A Armor">
+</p>
 
 直接拿通用提示词让大模型把学术论文转成开题、学位答辩或会议 Oral 幻灯片时，常会遇到五个具体问题：一口气盲盒生成 20 页后发现叙事或版式跑偏只能整套重做、`1280×720` 画布下随手写的 `12px` 小字转进 PowerPoint 只剩 `9pt` 导致阶梯教室后排看不清、把论文段落整段搬上屏幕变成“念稿背景板”、舍弃原论文精密的架构图/实验曲线去手画简陋方块，以及幻灯片备注与讲台逐字稿分两份维护导致前后数字打架。
 
@@ -15,7 +20,7 @@
 1. **锁定 Commit SHA 的双引擎同标准门禁与高校 `.pptx` 母版 OOXML 无损挂载**：
    - `ensure-engines` 校验本机已有引擎目录的真实 `git rev-parse HEAD` 是否匹配 `pinned_sha`；缺失时按固定 Commit SHA 浅拉取，配合顶部 PEP 723 依赖头（脚本与测试套件均内置）支持 `uv run` 零配置运行。
    - `compile-deck` 对 `--engine svg`（`ppt-master`）与 `--engine html`（`html-to-pptx`）执行**完全对等的前置字号/字密门禁与后置 `visual-qa` 越界拼图巡检**。
-   - 传入 `--template <school.pptx>` 时，`init-project` 自动扫描学校母版顶栏校徽/底栏装饰高度下移 `safe_zone`、将 `slide_skeleton.svg` 切换为无底色透明叠加层并在 `design_tokens.json` 中持久化绑定母版路径；随后 `compile-deck` 将编译好的透明层原生图形、连接符与演讲者备注**直接通过 OOXML 关系重映射移植到 `<school.pptx>` 原装 `Slide Master` 与校徽底板之上**，既不遮挡母版，也不会退化为白板。
+   - 传入 `--template <school.pptx>` 时，`init-project` 自动识别 `16:9` 或 `4:3` 老旧院系模板比例（`4:3` 自动切换为 `960×720` 画布并在跨比例移植时按 EMU 坐标等比缩放）、扫描学校母版顶栏校徽/底栏装饰高度下移 `safe_zone`、将 `slide_skeleton.svg` 切换为无底色透明叠加层并在 `design_tokens.json` 中持久化绑定母版路径；随后 `compile-deck` 将透明层原生图形、连接符、**递归深拷贝的内嵌 `.xlsx` 数据图表（`c:chart`）**与演讲者备注直接移植到 `<school.pptx>` 原装 `Slide Master` 之上。
 2. **原论文位图 + 吸收坐标轴标签的 LaTeX 矢量图双通道提取（`extract-pdf-manifest`）**：
    - 同时通过 PDF `xref` 无损导出内嵌位图（`embedded_figures/`）并调用 `PyMuPDF` 原生 `page.cluster_drawings()` 融合紧邻坐标轴文本块（`get_text("blocks")`，自动吸收 `28pt` 内横纵轴标题与图例并排除 `Figure N:` 图注长段）高分裁剪纯矢量插图（`vector_figures/`）；开启 `--extract-tables-and-vectors` 时联动 `ppt-master` 的 `pdf_to_md.py` 抽取全文三线表。
 3. **单一讲稿源（SSOT）自动双向派生（`sync-script` / `compile-deck --script-md`）**：

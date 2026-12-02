@@ -529,6 +529,60 @@ class TestDefenseDeckToolkitV1(unittest.TestCase):
             self.assertEqual(len(prs.slides), 1)
             self.assertIn("Spoken note injected into HTML-compiled PPTX.", prs.slides[0].notes_slide.notes_text_frame.text)
 
+    def test_09_legacy_4_3_template_scaling_and_deep_chart_xlsx_clone(self) -> None:
+        from pptx import Presentation
+        from pptx.chart.data import CategoryChartData
+        from pptx.enum.chart import XL_CHART_TYPE
+        from pptx.util import Inches
+
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import defense_deck_toolkit as dtk  # type: ignore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Create a 4:3 legacy institutional template (10 x 7.5 inches)
+            tpl_43 = Path(tmp) / "legacy_43.pptx"
+            prs_tpl = Presentation()
+            prs_tpl.slide_width = Inches(10.0)
+            prs_tpl.slide_height = Inches(7.5)
+            prs_tpl.slides.add_slide(prs_tpl.slide_layouts[5])
+            prs_tpl.save(str(tpl_43))
+
+            meta = dtk._extract_pptx_theme_and_safe_zone(tpl_43)
+            self.assertEqual(meta["detected_format"], "ppt43")
+            self.assertEqual(meta["canvas_width_px"], 960)
+            self.assertIn("aspect_ratio_notice", meta)
+
+            # 2. Create a 16:9 source deck with a native PowerPoint Chart + embedded .xlsx part near right edge
+            src_169 = Path(tmp) / "src_chart_169.pptx"
+            prs_src = Presentation()
+            prs_src.slide_width = Inches(13.333)
+            prs_src.slide_height = Inches(7.5)
+            sl_src = prs_src.slides.add_slide(prs_src.slide_layouts[5])
+            cd = CategoryChartData()
+            cd.categories = ["Dense", "Ours"]
+            cd.add_series("mAP", (78.1, 84.3))
+            sl_src.shapes.add_chart(
+                XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(6.5), Inches(1.5), Inches(6.2), Inches(4.5), cd
+            )
+            prs_src.save(str(src_169))
+
+            # 3. Graft onto 4:3 template: verify proportional EMU scaling + deep-cloned independent Chart & XLSX parts
+            out_graft = Path(tmp) / "grafted_43_chart.pptx"
+            dtk._graft_compiled_deck_onto_template(src_169, tpl_43, out_graft)
+
+            prs_out = Presentation(str(out_graft))
+            self.assertEqual(prs_out.slide_width, Inches(10.0))
+            chart_shapes = [s for s in prs_out.slides[0].shapes if getattr(s, "has_chart", False)]
+            self.assertEqual(len(chart_shapes), 1)
+            c_shp = chart_shapes[0]
+            # Must fit inside 10-inch 4:3 width after proportional EMU scaling!
+            self.assertLessEqual(c_shp.left + c_shp.width, prs_out.slide_width)
+
+            # Verify chart part and embedded .xlsx part were minted inside `prs_out.part.package`
+            pkg_uris = {str(p.partname) for p in prs_out.part.package.iter_parts()}
+            self.assertTrue(any("chart_graft" in u for u in pkg_uris))
+            self.assertTrue(any("_graft" in u and u.endswith(".xlsx") for u in pkg_uris))
+
 
 if __name__ == "__main__":
     unittest.main()

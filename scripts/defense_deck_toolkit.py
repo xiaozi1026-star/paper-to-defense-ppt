@@ -14,7 +14,7 @@
 #   "fonttools>=4.0.0",
 # ]
 # ///
-"""Unified Orchestrator, Pinned Open-Source Engine Bootstrapper & QA CLI for `paper-to-defense-ppt` (v1.0.0).
+"""Unified Orchestrator, Pinned Open-Source Engine Bootstrapper & QA CLI for `paper-to-defense-ppt` (v1.1.0).
 
 Standing on upstream open-source giants (pinned to verified Git commit SHAs by default):
   - `hugohe3/ppt-master` (MIT): SVG -> native DrawingML/OMML, `.pptx` template import, vector PDF/table extraction
@@ -518,6 +518,10 @@ def _extract_pptx_theme_and_safe_zone(pptx_path: Path) -> dict[str, Any]:
     sh = float(prs.slide_height or 6858000)
     sw_in = round(sw / 914400.0, 3)
     sh_in = round(sh / 914400.0, 3)
+    aspect_ratio = round(sw / max(sh, 1.0), 3)
+    is_legacy_4_3 = abs(aspect_ratio - (4.0 / 3.0)) < 0.09
+    detected_format = "ppt43" if is_legacy_4_3 else "ppt169"
+    canvas_w_px = 960 if is_legacy_4_3 else 1280
     layout_names = [ly.name for ly in prs.slide_layouts]
 
     # Scan decorative (non-placeholder) master, layout & sample template slide shapes near top/bottom
@@ -560,22 +564,31 @@ def _extract_pptx_theme_and_safe_zone(pptx_path: Path) -> dict[str, Any]:
         pass
 
     y_header_bottom = max(116, top_banner_px + 86)
-    return {
+    result_summary: dict[str, Any] = {
         "source_template": str(pptx_path.resolve()),
         "slide_width_inches": sw_in,
         "slide_height_inches": sh_in,
+        "aspect_ratio": aspect_ratio,
+        "detected_format": detected_format,
+        "canvas_width_px": canvas_w_px,
+        "canvas_height_px": 720,
         "slide_count": len(prs.slides),
         "layout_names": layout_names,
         "theme_hex_colors": theme_hexes[:12],
         "recommended_safe_zone_720p": {
-            "x_min": 56,
-            "x_max": 1224,
+            "x_min": 48 if is_legacy_4_3 else 56,
+            "x_max": (canvas_w_px - 48) if is_legacy_4_3 else 1224,
             "master_top_reserved_px": top_banner_px,
             "y_header_bottom": y_header_bottom,
             "y_content_top": y_header_bottom + 16,
             "y_footer_top": bottom_footer_px,
         },
     }
+    if is_legacy_4_3:
+        result_summary["aspect_ratio_notice"] = (
+            "Detected 4:3 legacy institutional template (~10x7.5 in). Canvas auto-switched to 960x720 (`ppt43`)."
+        )
+    return result_summary
 
 
 def import_template_internal(template_pptx: Path, out_workspace: Path) -> dict[str, Any]:
@@ -650,17 +663,23 @@ def _write_shared_primitives(
             "y_footer_top": 668,
         }
 
+    canvas_w = int(template_summary.get("canvas_width_px", 1280)) if template_summary else 1280
+    x_min = int(safe_zone.get("x_min", 56))
+    x_max = int(safe_zone.get("x_max", canvas_w - 56))
+    inner_w = x_max - x_min
+    card_w = min(568, inner_w)
+
     prim_dir = project_dir / "primitives"
     prim_dir.mkdir(parents=True, exist_ok=True)
 
     tokens = {
         "template_overlay_mode": template_mode,
         "template_pptx": template_summary.get("source_template", "") if template_summary else "",
-        "canvas": {"width": 1280, "height": 720, "px_to_pt_factor": 0.75},
+        "canvas": {"width": canvas_w, "height": 720, "px_to_pt_factor": 0.75},
         "safe_zone": safe_zone,
         "typography_px": {
             "cover_title": 46,
-            "action_title": 34,
+            "action_title": 32 if canvas_w < 1100 else 34,
             "section_kicker": 17,
             "card_header": 24,
             "card_body": 19,
@@ -681,38 +700,38 @@ def _write_shared_primitives(
     y_div = y_top + 94
     y_card = max(safe_zone["y_content_top"], y_top + 110)
     y_foot = safe_zone["y_footer_top"]
+    title_fs = 32 if canvas_w < 1100 else 34
+    title_sample = "Concise Slide Takeaway Claim" if canvas_w < 1100 else "Concise Assertion Stating the Primary Slide Takeaway"
 
-    # CRITICAL FIX: When inheriting an official `.pptx` Slide Master, NEVER draw an opaque 1280x720 background rect
-    # or conflicting top decorative bar that would occlude the university's Master logo, banner, or watermark!
     bg_layer = (
         "  <!-- Template overlay mode: background intentionally transparent so official Slide Master remains visible -->"
         if template_mode
         else (
-            f'  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="{pal["canvas_bg"]}"/>\n'
-            f'  <rect id="top-bar" data-pptx-role="decoration" x="0" y="0" width="1280" height="5" fill="{pal["primary"]}"/>'
+            f'  <rect id="bg" data-pptx-role="background" x="0" y="0" width="{canvas_w}" height="720" fill="{pal["canvas_bg"]}"/>\n'
+            f'  <rect id="top-bar" data-pptx-role="decoration" x="0" y="0" width="{canvas_w}" height="5" fill="{pal["primary"]}"/>'
         )
     )
 
-    skeleton_svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" lang="zh-CN" data-pptx-page-role="content" data-template-overlay="{str(template_mode).lower()}" font-family="Microsoft YaHei, PingFang SC, Segoe UI, Arial, sans-serif">
+    skeleton_svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {canvas_w} 720" width="{canvas_w}" height="720" lang="zh-CN" data-pptx-page-role="content" data-template-overlay="{str(template_mode).lower()}" font-family="Microsoft YaHei, PingFang SC, Segoe UI, Arial, sans-serif">
 {bg_layer}
 
-  <g id="header" data-pptx-bounds="56 {y_top} 1168 98">
-    <rect x="56" y="{y_kicker - 17}" width="5" height="20" rx="2.5" fill="{pal['accent']}"/>
-    <text x="70" y="{y_kicker}" font-size="17" font-weight="bold" fill="{pal['accent']}">01 · SECTION KICKER</text>
-    <text x="56" y="{y_title}" font-size="34" font-weight="bold" fill="{pal['primary']}">Concise Assertion Stating the Primary Slide Takeaway</text>
-    <line x1="56" y1="{y_div}" x2="1224" y2="{y_div}" stroke="{pal['card_border']}" stroke-width="1.5"/>
+  <g id="header" data-pptx-bounds="{x_min} {y_top} {inner_w} 98">
+    <rect x="{x_min}" y="{y_kicker - 17}" width="5" height="20" rx="2.5" fill="{pal['accent']}"/>
+    <text x="{x_min + 14}" y="{y_kicker}" font-size="17" font-weight="bold" fill="{pal['accent']}">01 · SECTION KICKER</text>
+    <text x="{x_min}" y="{y_title}" font-size="{title_fs}" font-weight="bold" fill="{pal['primary']}">{title_sample}</text>
+    <line x1="{x_min}" y1="{y_div}" x2="{x_max}" y2="{y_div}" stroke="{pal['card_border']}" stroke-width="1.5"/>
   </g>
 
-  <g id="evidence-card-example" data-pptx-bounds="56 {y_card} 568 240">
-    <rect x="56" y="{y_card}" width="568" height="220" rx="10" fill="{pal['card_bg']}" stroke="{pal['card_border']}" stroke-width="1.2"/>
-    <rect x="56" y="{y_card}" width="6" height="220" rx="3" fill="{pal['secondary']}"/>
-    <text x="80" y="{y_card + 46}" font-size="24" font-weight="bold" fill="{pal['primary']}">Module Header (24px = 18pt)</text>
-    <text x="80" y="{y_card + 86}" font-size="19" fill="{pal['body_text']}">Concise 3-second visual anchor (19px = 14pt)</text>
+  <g id="evidence-card-example" data-pptx-bounds="{x_min} {y_card} {card_w} 240">
+    <rect x="{x_min}" y="{y_card}" width="{card_w}" height="220" rx="10" fill="{pal['card_bg']}" stroke="{pal['card_border']}" stroke-width="1.2"/>
+    <rect x="{x_min}" y="{y_card}" width="6" height="220" rx="3" fill="{pal['secondary']}"/>
+    <text x="{x_min + 24}" y="{y_card + 46}" font-size="24" font-weight="bold" fill="{pal['primary']}">Module Header (24px = 18pt)</text>
+    <text x="{x_min + 24}" y="{y_card + 86}" font-size="19" fill="{pal['body_text']}">Concise 3-second visual anchor (19px = 14pt)</text>
   </g>
 
-  <g id="footer" data-pptx-bounds="56 {y_foot} 1168 36">
-    <text x="56" y="{y_foot + 24}" font-size="15" fill="{pal['footer_text']}">Source: Ground-Truth Study Exhibit / Dataset Anchor</text>
-    <text x="1224" y="{y_foot + 24}" text-anchor="end" font-size="17" font-weight="bold" fill="{pal['primary']}">01 / 14</text>
+  <g id="footer" data-pptx-bounds="{x_min} {y_foot} {inner_w} 36">
+    <text x="{x_min}" y="{y_foot + 24}" font-size="15" fill="{pal['footer_text']}">Source: Ground-Truth Study Exhibit / Dataset Anchor</text>
+    <text x="{x_max}" y="{y_foot + 24}" text-anchor="end" font-size="17" font-weight="bold" fill="{pal['primary']}">01 / 14</text>
   </g>
 </svg>
 """
@@ -728,13 +747,23 @@ def _graft_compiled_deck_onto_template(compiled_pptx: Path, template_pptx: Path,
     """
     import copy
     import io
+    import posixpath
     from pptx import Presentation  # type: ignore
+    from pptx.opc.package import Part, XmlPart  # type: ignore
+    from pptx.opc.packuri import PackURI  # type: ignore
 
     R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
     base_prs = Presentation(str(template_pptx))
     src_prs = Presentation(str(compiled_pptx))
-    sh = float(base_prs.slide_height or 6858000)
+    dst_sw = float(base_prs.slide_width or 12192000)
+    dst_sh = float(base_prs.slide_height or 6858000)
+    src_sw = float(src_prs.slide_width or 12192000)
+    src_sh = float(src_prs.slide_height or 6858000)
+    scale_x = dst_sw / max(src_sw, 1.0)
+    scale_y = dst_sh / max(src_sh, 1.0)
+    needs_emu_scale = abs(scale_x - 1.0) > 0.01 or abs(scale_y - 1.0) > 0.01
+    sh = dst_sh
 
     # 1. Capture any non-placeholder top/bottom banner shapes placed directly on sample slide 1 of the template
     sample_chrome_els: list[tuple[Any, Any]] = []
@@ -772,14 +801,83 @@ def _graft_compiled_deck_onto_template(compiled_pptx: Path, template_pptx: Path,
                 pass
         sld_id_lst.remove(sld_id)
 
-    def _clone_element_with_rels(el_copy: Any, src_part: Any, dst_part: Any, next_id_box: list[int]) -> Any:
+    used_partnames: set[str] = {str(p.partname) for p in base_prs.part.package.iter_parts()}
+    mint_counter = [1]
+
+    def _mint_packuri(src_partname: str) -> Any:
+        dirname, basename = posixpath.split(str(src_partname))
+        stem, ext = posixpath.splitext(basename)
+        stem_base = re.sub(r"\d+$", "", stem) or "part"
+        while True:
+            cand = f"{dirname}/{stem_base}_graft{mint_counter[0]}{ext}"
+            mint_counter[0] += 1
+            if cand not in used_partnames:
+                used_partnames.add(cand)
+                return PackURI(cand)
+
+    def _deep_clone_opc_part(src_target_part: Any, dst_package: Any) -> Any:
+        """Recursively deep-clone private OPC parts (e.g., `ChartPart` XML + embedded `.xlsx` blobs)
+        into `dst_package` so zero cross-package references leak!
+        """
+        new_uri = _mint_packuri(str(src_target_part.partname))
+        if isinstance(src_target_part, XmlPart):
+            cloned_part = XmlPart.load(new_uri, src_target_part.content_type, dst_package, src_target_part.blob)
+            rid_map: dict[str, str] = {}
+            for old_crid, crel in src_target_part.rels.items():
+                if crel.is_external:
+                    new_crid = cloned_part.relate_to(crel.target_ref, crel.reltype, is_external=True)
+                elif "image" in crel.reltype:
+                    sub_img_uri = _mint_packuri(str(crel.target_part.partname))
+                    sub_img = Part(sub_img_uri, crel.target_part.content_type, dst_package, bytes(crel.target_part.blob))
+                    new_crid = cloned_part.relate_to(sub_img, crel.reltype)
+                else:
+                    cloned_sub = _deep_clone_opc_part(crel.target_part, dst_package)
+                    new_crid = cloned_part.relate_to(cloned_sub, crel.reltype)
+                rid_map[old_crid] = new_crid
+
+            if rid_map:
+                for sub_node in cloned_part._element.iter():
+                    for ak, av in list(sub_node.attrib.items()):
+                        if ak.startswith(f"{{{R_NS}}}") and av in rid_map:
+                            sub_node.set(ak, rid_map[av])
+            return cloned_part
+
+        return Part(new_uri, src_target_part.content_type, dst_package, bytes(src_target_part.blob))
+
+    def _scale_top_level_xfrm(el_copy: Any) -> None:
+        """Proportionally scale top-level shape `xfrm` coordinates when grafting 16:9 onto 4:3 (or custom) Masters."""
+        if not needs_emu_scale:
+            return
+        # Scale only the outer shape/group/graphicFrame `xfrm` (`p:spPr/a:xfrm`, `p:grpSpPr/a:xfrm`, `p:xfrm`)
+        for child in el_copy:
+            tag_local = child.tag.split("}")[-1]
+            xfrms = [child] if tag_local == "xfrm" else [sub for sub in child if sub.tag.split("}")[-1] == "xfrm"]
+            for xfrm in xfrms:
+                for geom in xfrm:
+                    gt = geom.tag.split("}")[-1]
+                    if gt == "off":
+                        if "x" in geom.attrib:
+                            geom.set("x", str(int(round(int(geom.attrib["x"]) * scale_x))))
+                        if "y" in geom.attrib:
+                            geom.set("y", str(int(round(int(geom.attrib["y"]) * scale_y))))
+                    elif gt == "ext":
+                        if "cx" in geom.attrib:
+                            geom.set("cx", str(int(round(int(geom.attrib["cx"]) * scale_x))))
+                        if "cy" in geom.attrib:
+                            geom.set("cy", str(int(round(int(geom.attrib["cy"]) * scale_y))))
+
+    def _clone_element_with_rels(
+        el_copy: Any, src_part: Any, dst_part: Any, next_id_box: list[int], apply_scale: bool = False
+    ) -> Any:
+        if apply_scale:
+            _scale_top_level_xfrm(el_copy)
         # Re-assign unique cNvPr shape ids on destination slide
         for cnv in el_copy.iter():
             if cnv.tag.endswith("}cNvPr") and "id" in cnv.attrib:
                 cnv.set("id", str(next_id_box[0]))
                 next_id_box[0] += 1
 
-        # Remap all `r:embed`, `r:link`, `r:id` relationship attributes
+        # Remap all `r:embed`, `r:link`, `r:id` relationship attributes (deep-cloning private parts!)
         for node in el_copy.iter():
             for attr_k, old_rid in list(node.attrib.items()):
                 if not attr_k.startswith(f"{{{R_NS}}}") or not old_rid:
@@ -794,7 +892,8 @@ def _graft_compiled_deck_onto_template(compiled_pptx: Path, template_pptx: Path,
                     _, new_rid = dst_part.get_or_add_image_part(io.BytesIO(rel.target_part.blob))
                     node.set(attr_k, new_rid)
                 else:
-                    new_rid = dst_part.relate_to(rel.target_part, rel.reltype)
+                    cloned_target = _deep_clone_opc_part(rel.target_part, dst_part.package)
+                    new_rid = dst_part.relate_to(cloned_target, rel.reltype)
                     node.set(attr_k, new_rid)
         return el_copy
 
@@ -813,10 +912,10 @@ def _graft_compiled_deck_onto_template(compiled_pptx: Path, template_pptx: Path,
             cloned_chrome = _clone_element_with_rels(copy.deepcopy(chrome_el), chrome_part, dst_slide.part, next_id)
             sp_tree.append(cloned_chrome)
 
-        # Layer 2 (Top): Compiled native DrawingML shapes, connectors, tables & OMML equations
+        # Layer 2 (Top): Compiled native DrawingML shapes, connectors, tables, charts & OMML equations
         for src_shp in src_slide.shapes:
             cloned_shp = _clone_element_with_rels(
-                copy.deepcopy(src_shp._element), src_slide.part, dst_slide.part, next_id
+                copy.deepcopy(src_shp._element), src_slide.part, dst_slide.part, next_id, apply_scale=True
             )
             sp_tree.append(cloned_shp)
 
@@ -886,9 +985,20 @@ def cmd_init_project(args: argparse.Namespace) -> int:
     base_dir = Path(args.dir).resolve()
     base_dir.mkdir(parents=True, exist_ok=True)
 
+    chosen_format = args.format
+    if args.template and chosen_format == "ppt169":
+        tpl_pre = Path(args.template).resolve()
+        if tpl_pre.is_file():
+            try:
+                pre_sum = _extract_pptx_theme_and_safe_zone(tpl_pre)
+                if pre_sum.get("detected_format") == "ppt43":
+                    chosen_format = "ppt43"
+            except Exception:
+                pass
+
     rc, out, err = _run_py_script(
         proj_mgr,
-        ["init", args.name, "--dir", str(base_dir), "--format", args.format, "--quick-generate"],
+        ["init", args.name, "--dir", str(base_dir), "--format", chosen_format, "--quick-generate"],
         engine_root=pm_root,
     )
     if rc != 0:
