@@ -1,93 +1,89 @@
 ---
 name: paper-to-defense-ppt
 description: >-
-  End-to-end quality-gated workflow and unified CLI orchestrator for high-stakes
-  academic presentations and defenses (本硕博开题/中期/毕业答辩、成果替代答辩、学术年会 Oral、项目评审与组会).
-  Auto-discovers or bootstraps upstream MIT slide engines (hugohe3/ppt-master,
-  html-to-pptx, frontend-slides) on demand, and enforces ground-truth auditing,
-  duration-calibrated outline sign-off, a 1-slide large-type prototype gate
-  (SVG px × 0.75 = PPT pt), parallel multi-agent slide authoring, 100% native
-  editable PPTX compilation with embedded speaker notes, printable Word (.docx)
-  verbatim scripts + Q&A playbooks, cross-platform raster visual QA, and 4-way
-  terminology/statistic consistency checks.
+  Quality-gated Agent Skill and CLI orchestrator that turns academic papers
+  (.pdf / .tex / .docx / .md) into 100% natively editable defense/conference
+  PowerPoint decks (.pptx) plus Single-Source-of-Truth (SSOT) speaker notes and
+  printable Word (.docx) verbatim scripts. Stands on pinned commits of
+  hugohe3/ppt-master, Hasasasa/claude-skill-html-to-pptx, and
+  zarazhangrui/frontend-slides, enforcing lossless PDF figure extraction,
+  institutional .pptx template inheritance, a 1-slide prototype gate, shared SVG
+  primitives for parallel workers, CSS/scale-aware char-weighted typography gates,
+  and LaTeX/rounding-aware cross-disciplinary metric audits.
 ---
 
 # Paper-to-Defense-PPT (`paper-to-defense-ppt`)
 
 ## Overview
 
-本 Skill 面向**本硕博开题/中期/毕业论文答辩、成果替代答辩、国内外学术会议 Oral 汇报、科研项目评审及高规格组会**，提供从真值审计到讲台打印稿的六阶段闭环流水线。
+本 Skill 定位为**面向高规格学术答辩与会议 Oral 的智能体门禁规程与确定性校验编排层**，站在三个经过 Commit SHA 锁定的 MIT 开源项目肩膀上协同工作：
+- **[`hugohe3/ppt-master`](https://github.com/hugohe3/ppt-master)**：负责 `1280×720` 结构化 SVG 转原生 DrawingML 形状/连接符/OMML 公式、高校官方 `.pptx` 母版继承（`pptx_template_import.py`）以及论文矢量图与三线表抽取（`pdf_to_md.py --render-vector-figures`）；
+- **[`Hasasasa/claude-skill-html-to-pptx`](https://github.com/Hasasasa/claude-skill-html-to-pptx)**：负责以网格卡片为主的 `1920×1080` HTML5/CSS 幻灯片转原生可编辑 `.pptx` 及 Chromium/PowerPoint 双栏视觉比对（`--engine html`）；
+- **[`zarazhangrui/frontend-slides`](https://github.com/zarazhangrui/frontend-slides)**：提供非模板化的学术编辑部与瑞士网格视觉预设（`list-presets`）。
 
-用户只需调用这一个 Skill，内置统一编排器 [`scripts/defense_deck_toolkit.py`](scripts/defense_deck_toolkit.py) 会在需要时**自动探测或按需拉取（`git clone --depth 1`）底层 MIT 开源幻灯片引擎**（`hugohe3/ppt-master`、`Hasasasa/claude-skill-html-to-pptx`、`zarazhangrui/frontend-slides`），并以多线程并行执行几何门禁、投影大字号审查、原生可编辑 `.pptx` 编译、跨平台实拍缩略图拼表与讲台打印版 `.docx` 逐字稿导出。
-
----
-
-## Adaptability Boundaries（适用范围与边界路由）
-
-- **核心适用场景**：`5–45 分钟` 严肃学术汇报与答辩，要求产出 **100% PowerPoint 原生可编辑形状/连接符/公式（`.pptx`）**、严格忠于原论文统计数值，并配套演讲者备注、脱稿演练讲稿与问答备询页。
-- **主动分流边界（遇到以下需求请直接推荐对应工具）**：
-  1. **超长纯数学推导课件（50+ 页全屏多行矩阵与定理证明）** → 推荐原生 LaTeX **`Beamer`** 或 **`Typst (touying)`**；
-  2. **需要现场运行代码或浏览器实时交互可视化（D3 / WebGL）** → 推荐 **`Slidev`**、**`Quarto (Reveal.js)`** 或 **`Marp`**；
-  3. **尚无真实实验/实证数据的早期空想请求** → 严守**零幻觉底线（Zero-Hallucination Policy）**：只绘制研究设计、技术路线与理论假说框图，绝不编造实验指标、回归系数或显著性星号。
+在此基础上，[`scripts/defense_deck_toolkit.py`](scripts/defense_deck_toolkit.py) 补齐了答辩场景特有的五项确定性工程闭环：**原论文内嵌子图无损提取、单一讲稿源（SSOT）自动双向派生 PPT 备注与打印版 `.docx`、共享组件原语防并行拼盘、含 CSS/`transform` 缩放的字符加权字号审查，以及兼容 LaTeX `\input{}` 与四舍五入口径的跨学科指标核对**。
 
 ---
 
-## Step 0：前置输入资料检查（原文件全程只读锁定）
+## Adaptability Boundaries（适用范围与主动分流边界）
 
-动笔前先清点工作区输入资料（**严禁修改或覆盖用户的任何原始定稿文档**）：
-
-1. **核心真值主文档（必需）**：已定稿的论文、学位论文或答辩报告书（`.docx` / `.pdf` / `.tex` / `.md`），作为样本量（`N`）、实验指标、回归系数与规范术语的唯一真值基准。
-2. **汇报赛制与时长上限（必需）**：陈述时长与提问时长（对照 [authoritative-pacing-and-benchmarks.md](references/authoritative-pacing-and-benchmarks.md) 确定净语速、逐字稿字数与页数预算）及评审打分维度。
-3. **团队分工与事实红线（合作研究必需）**：明确哪些工作由前期团队或合作者完成（如历史数据采集、平台搭建、合作者代为参会宣读）、哪些由汇报人独立完成。若边界不明，先向用户提问确认，绝不自行脑补。
-4. **一手过程与视觉证据包（强烈推荐）**：论文高清原图、采样/架构图、真实分析代码（`.py` / `.R` / `.do`）、外审回复信（`Response Letter`）或立项/获奖证书。
+- **核心适用场景**：`5–45 分钟` 理工、医农、人文社科开题/中期/学位论文答辩、项目评审与学术会议 Oral，需要产出 **100% PowerPoint 原生可编辑 `.pptx`**、继承院校母版或统一学术色板，并配套脱稿讲稿与问答备询页。
+- **主动分流边界**：
+  1. **50+ 页全屏多行数学定理与矩阵推导** → 直接推荐使用原生 LaTeX **`Beamer`** 或 **`Typst (touying)`**；
+  2. **需要现场运行代码或交互式前端图表（D3 / WebGL）** → 推荐使用 **`Slidev`** 或 **`Quarto (Reveal.js)`**；
+  3. **尚无真实实验或实证数据的早期构想** → 严守**零幻觉底线（Zero-Hallucination Policy）**：仅绘制研究设计、系统架构或理论假说框图，绝不编造实验精度、延迟、风险比或回归显著性。
 
 ---
 
-## Auto-Bootstrapped Open-Source Engines（按需自动拉起的开源引擎）
+## Step 0：前置输入资料检查（原稿全程只读锁定）
 
-无需用户手动安装第三方仓库，`scripts/defense_deck_toolkit.py` 按「环境变量 → 本机已有技能目录 → `~/.cache/paper-to-defense-ppt/engines/` 自动浅克隆」顺序自动就绪以下开源组件：
-
-| 引擎标识 | 上游开源项目（MIT） | 自动启用时机 |
-| :--- | :--- | :--- |
-| **`ppt-master`** | [`hugohe3/ppt-master`](https://github.com/hugohe3/ppt-master) | **默认主力引擎**：`init-project` 与 `compile-deck` 自动调用，将 `1280×720` 结构化 SVG 编译为 100% 原生 DrawingML 形状、连接线、可编辑 OMML 公式与内嵌演讲者备注 |
-| **`html-to-pptx`** | [`Hasasasa/claude-skill-html-to-pptx`](https://github.com/Hasasasa/claude-skill-html-to-pptx) | **轻量网格备选**：当全片仅含 CSS Grid/Flexbox 卡片且无需复杂拓扑连线或 OMML 公式时，通过 `ensure-engines --engines html-to-pptx` 按需拉起 |
-| **`frontend-slides`** | [`zarazhangrui/frontend-slides`](https://github.com/zarazhangrui/frontend-slides) | **版式灵感参考**：需要查阅非模板化瑞士网格/学术编辑部视觉预设（`STYLE_PRESETS.md`）时按需拉起 |
+1. **核心真值主文档（必需）**：已定稿的论文或报告（支持多文件 `.tex` 递归展开 `\input{}`、`.pdf`、`.docx`、`.md`），全程**只读不改**。
+2. **汇报赛制与时长上限（必需）**：对照 [authoritative-pacing-and-benchmarks.md](references/authoritative-pacing-and-benchmarks.md) 设定净语速、总词/字数、正片页数与 `2–5` 页不计时的附录备询页（Backup Slides）。
+3. **团队分工与事实红线（合作课题必需）**：明确实验平台/基础数据采集与汇报人独立核心贡献的边界，缺失时先向用户确认。
+4. **过程视觉资产与官方母版（推荐）**：原论文 PDF（用于无损提取内嵌架构图/实验曲线图）、分析代码及院校官方 `.pptx` 模板（如有）。
 
 ---
 
 ## Unified CLI Orchestrator（`scripts/defense_deck_toolkit.py`）
 
-脚本内置 PEP 723 依赖声明，可通过 `uv run` 或任意安装了 `pymupdf`、`python-docx`、`python-pptx`、`Pillow`、`PyYAML`、`XlsxWriter` 的 Python `3.10+` 环境运行。所有子命令均将完整结果写入 `--output` / `--report` 文件，校验不通过返回退出码 `1`：
+脚本顶部已完整声明 PEP 723 依赖（含 `pymupdf`、`python-docx`、`python-pptx`、`Pillow`、`PyYAML`、`XlsxWriter`、`skia-pathops`、`uharfbuzz`），支持 `uv run` 零配置隔离运行；自动拉取上游引擎时默认校验**固定 Commit SHA** 保障供应链可复现：
 
 ```bash
 TOOLKIT="<path-to-this-skill>/scripts/defense_deck_toolkit.py"
 
-# 1. 自动探测或并行克隆底层开源引擎（支持 ppt-master,html-to-pptx,frontend-slides 或 all）
-uv run "$TOOLKIT" ensure-engines --engines ppt-master --output "<work_dir>/validation/engines.json"
+# 1. 探测本机引擎，缺失时按锁定 Commit SHA 并行浅拉取
+uv run "$TOOLKIT" ensure-engines --engines all --output "<work_dir>/validation/engines.json"
 
-# 2. 防串台 PDF 高清拆图与代码标识符指纹扫描
+# 2. 列出内置三大学科色板与 frontend-slides 视觉预设
+uv run "$TOOLKIT" list-presets --output "<work_dir>/validation/presets.json"
+
+# 3. 无损提取原论文内嵌子图 + 调用 pdf_to_md.py 抽取矢量图与 Markdown 表格 + 扫描代码标识符指纹
 uv run "$TOOLKIT" extract-pdf-manifest \
-  --pdf "<evidence_or_paper.pdf>" --pages "1-3,12-15" --dpi 250 \
-  --out-dir "<work_dir>/images/extracted" --output "<work_dir>/validation/pdf_manifest.json"
+  --pdf "<paper_or_supplement.pdf>" --pages "all" --dpi 240 \
+  --extract-tables-and-vectors \
+  --out-dir "<work_dir>/extracted_assets" \
+  --output "<work_dir>/validation/pdf_manifest.json"
 
-# 3. 自动调用 ppt-master 初始化标准 16:9 幻灯片工程目录
+# 4. 初始化 16:9 项目 + 生成共享组件原语 (primitives/design_tokens.json & slide_skeleton.svg) + 可选导入学校官方母版
 uv run "$TOOLKIT" init-project \
-  --name "defense_deck" --dir "<work_dir>" --format ppt169 \
+  --name "defense_deck" --dir "<work_dir>" --palette academic-navy \
+  [--template "<university_official_template.pptx>"] \
   --output "<work_dir>/validation/init_report.json"
 
-# 4. 一键并行门禁 + 原生 PPTX 编译 + 并行真机视觉质检与讲台打印版 Word 导出
+# 5. 一键编译（支持 --engine svg 或 --engine html）+ 单一讲稿源 SSOT 自动派生备注与打印版 Word + 真机视觉质检
 uv run "$TOOLKIT" compile-deck \
+  --engine svg \
   --project-dir "<project_dir>" \
-  --output "<final_deck.pptx>" \
-  --visual-qa \
+  [--template "<university_official_template.pptx>"] \
   --script-md "<speech_script.md>" \
   --script-docx "<speech_script.docx>" \
+  --visual-qa \
+  --output "<final_deck.pptx>" \
   --report "<work_dir>/validation/compile_report.json"
 
-# 5. 四端动态学科词表与核心统计量一致性核查
+# 6. 跨学科四端真值核对（支持 .tex 递归展开、四舍五入/百分比等价换算，样本量或核心指标失配直接阻断返回 exit 1）
 uv run "$TOOLKIT" audit-consistency \
-  --ground-truth "<master_paper.docx>" \
-  --svg-dir "<project_dir>/svg_output" \
+  --ground-truth "<paper_main.tex_or_docx>" \
   --pptx "<final_deck.pptx>" \
   --script-docx "<speech_script.docx>" \
   --forbid "<按当前学科与项目动态提炼的不当词>" \
@@ -95,51 +91,30 @@ uv run "$TOOLKIT" audit-consistency \
   --output "<work_dir>/validation/consistency_audit.json"
 ```
 
-*(亦可单独调用 `audit-typography`、`visual-qa`、`export-script-docx` 子命令做局部增量复检。)*
-
 ---
 
 ## Six-Stage Quality-Gated Workflow（六阶段标准执行规程）
 
-### Stage 1：真值锁定与防串台审计（Ground-Truth & Asset Audit）
-1. 通读真值主文档，提取样本量、核心实验/回归指标、方法局限与作者贡献边界。
-2. 对合并佐证 PDF 运行 `extract-pdf-manifest`，核对 `pdf_manifest.json` 中每页的 `top_identifiers` 代码变量指纹，严防把同课题组其他论文的代码或附表混入当前 PPT。
-3. 核实目标学科的学术评价语境（必要时联网检索）：例如计算机/AI 学科以会议集为正式顶级发表载体，称 `CCF-A / 顶会 / Oral` 准确自然；而经管、人文、医农、生化环材等期刊导向学科，学术会议应表述为 `高水平国际学术年会 / 分论坛报告`。
+### Stage 1：原论文图表无损提取与学科语境锁定
+1. 运行 `extract-pdf-manifest --extract-tables-and-vectors`，优先直接复用 `embedded_figures/` 下无损提取的原论文架构图、消融曲线图与转换好的三线表数据，**禁止用简陋手绘方块替代原论文精密科研配图**；同时核对每页 `top_identifiers` 防止跨课题素材串台。
+2. 若用户提供了学校/会议官方 `.pptx` 模板，运行 `import-template`（或在 `init-project --template` 中传入）提取官方主题色值与母版占位结构。
+3. 核实当前学科的评价语境（如计算机/AI 学科称 `CCF-A / 顶会 / Oral` 符合会议集出版惯例；经管、医农、人文、生化环材等期刊导向学科则称 `高水平国际学术年会 / 分论坛报告`）。
 
 ### Stage 2：秒级配速大纲门禁（Outline Gate — **必停等用户确认**）
-1. 查阅 [authoritative-pacing-and-benchmarks.md](references/authoritative-pacing-and-benchmarks.md)，按 **`8%–10%` 防超时安全缓冲**与净语速（中文 `185–205 字/分`，英文 `125–135 wpm`）设定总字数、正片页数及 `2–5` 页不计时的附录备询页（Backup Slides）。
-2. 输出结构化大纲（含每页编号、完整断言式标题 Action Title、视觉版式、主文档对应章节/图表出处、预计口播秒数）。
-3. **门禁**：未经用户确认大纲前，严禁开始绘制任何幻灯片。
+1. 按 [authoritative-pacing-and-benchmarks.md](references/authoritative-pacing-and-benchmarks.md) 预留 `8%–10%` 安全缓冲，确定净字/词数、正片页数与附录备询页，输出每页核心断言标题（Action Title）、视觉证据来源（指向 `embedded_figures/` 具体原图或表号）与口播秒数。
+2. **门禁**：大纲获用户确认前，不生成任何幻灯片。
 
 ### Stage 3：单页最高难度样板试制门禁（1-Slide Prototype Gate — **必停等用户确认**）
-1. 运行 `init-project` 初始化工程，挑选大纲中**排版复杂度最高的一页**（通常为含核心方程 + 因果/架构框图 + 视觉证据的方法识别页），先行制作 **1 页原生 `.pptx` + `visual-qa` 渲染实拍图 + 该页配套逐字稿**。
-2. 严格执行 [projection-typography-and-palettes.md](references/projection-typography-and-palettes.md) 投影大字号标准（换算公式 `1280×720 SVG px × 0.75 = PowerPoint pt`）：
-   - **单行断言主标题（Action Title）**：`33–36 px` SVG（PPT **`25–27 pt` 加粗**，单行结论句）
-   - **卡片/模块标题（Card Header）**：`24–26 px` SVG（PPT **`18–19.5 pt` 加粗**）
-   - **视觉骨架短语/数据标签（Body）**：`18–21 px` SVG（PPT **`13.5–16 pt`**；**严禁往卡片塞多句长段落**，解释性长句一律下沉到逐字讲稿！）
-   - **核心方程 / Hero KPI 大数字**：`32–48 px` SVG（PPT **`24–36 pt`**，原生可编辑数学公式）
-   - **底部溯源页脚（Footer）**：`14–16 px` SVG（PPT **`10.5–12 pt`**，全片绝对底线 `14 px`）
-3. 如需封面背景或概念插画，调用生图工具时必须声明纯无字约束（`no text, no letters, no numbers, no watermarks`），文字一律用原生矢量叠加。
-4. **门禁**：样板页实拍图与逐字稿获用户认可后，锁定全片色板 Hex、页眉页脚骨架与字号档位，进入批量生产。
+1. 选择编译路由：含复杂机制拓扑图、原生 OMML 数学方程或需继承高校 `.pptx` 母版时选 `--engine svg`（`ppt-master`）；纯现代网格卡片/多栏对比页可选 `--engine html`（`html-to-pptx`）。
+2. 挑全片最复杂的一页先行试制 **1 页原生 `.pptx` + `visual-qa` 渲染实拍图 + 该页单源讲稿片段**，严格执行 [projection-typography-and-palettes.md](references/projection-typography-and-palettes.md)（`1280×720 SVG px × 0.75 = PPT pt`：断言主标题 `33–36 px`、模块标题 `24–26 px`、字符加权正文中位数 `≥ 18 px`、页脚硬底线 `≥ 14 px`）。
+3. **门禁**：样板页实拍图与讲稿获批后，将色板、圆角、线宽与坐标网格锁入 `<project_dir>/primitives/design_tokens.json` 与 `slide_skeleton.svg`。
 
-### Stage 4：并行分页编写与一键原生编译（Parallel Authoring & `compile-deck`）
-1. **多智能体并行分页（针对 `≥ 12` 页课件且宿主支持子智能体时）**：严格共享 Stage 3 锁定的色板与页眉页脚模板，按章节切分并行编写无状态单页 SVG：
-   - *Worker A*：封面、导览、背景痛点与个人独立贡献页（`01`..`k`）
-   - *Worker B*：核心理论机制、识别策略与主实验/回归结果页（`k+1`..`m`）
-   - *Worker C*：应用价值、研究局限、附录备询页（`m+1`..`N`）+ `<project_dir>/notes/total.md` 与独立讲稿 `<speech_script.md>`（遵循 [speech-and-qa-playbook-spec.md](references/speech-and-qa-playbook-spec.md)）
-2. 运行单条 `compile-deck --visual-qa --script-md ... --script-docx ...` 命令，自动并行完成几何校验、字号审查、原生 `.pptx`（含备注）编译、实拍拼图生成与打印版 `.docx` 讲稿导出。
+### Stage 4：基于共享原语的并行分页与单一讲稿源编译（SSOT Build）
+1. **防拼盘并行编写**：若拆分多个子智能体并行编写不同章节幻灯片，所有 Worker **必须复制 `<project_dir>/primitives/slide_skeleton.svg` 的顶栏、底栏与卡片几何参数**，严禁各自拍脑袋定边距与字重。
+2. **单一讲稿源（SSOT）铁律**：**全程只编写并维护唯一一份 `<speech_script.md>`**（遵循 [speech-and-qa-playbook-spec.md](references/speech-and-qa-playbook-spec.md)，用 `### P01 | 标题` 标记每页，内含 `【手势/停顿提示】` 与末尾 `## Part II: Q&A`），**不要手工重复写 `notes/total.md`**！
+3. 执行 `compile-deck --script-md <speech_script.md> --script-docx <speech_script.docx> --visual-qa`：脚本自动从同一份讲稿剥离舞台提示注入 PPT 备注栏，同时导出带舞台提示与问答手册的讲台打印版 `.docx`。
 
-### Stage 5：三重交付门禁复核（Triple Delivery Gate）
-交付前逐一确认三份检验产物全部通过：
-1. **`compile_report.json`**：确认 `svg_quality_checker` 与 `typography_audit` 均为 `0` 违规；
-2. **`contact_sheet_*.png`（视觉肉眼复核）**：逐页查看 `visual-qa` 生成的真实渲染拼图及复杂单页大图，排查文字撑破卡片、孤字折行或元素遮挡，如有瑕疵立即回调对应 `.svg` 重跑 `compile-deck`；
-3. **`consistency_audit.json`**：运行 `audit-consistency`，确认四端（主文档 ↔ SVG ↔ PPT正片/备注 ↔ Word讲稿）无不当跨界行话、无分工越界、核心样本量与统计数值零漂移。
-
----
-
-## Common Mistakes
-
-1. **忽视 `0.75` 倍坐标缩放导致后排失明**：在 `1280×720` SVG 中写 `12 px`，进入 PowerPoint 后仅 `9 pt`。正文中位字号必须 `≥ 18 px`（`13.5 pt`），页脚严禁低于 `14 px`（`10.5 pt`）。
-2. **图稿不分、满屏贴字**：把口播解释全塞进幻灯片卡片。正确分工是画面提供 `3 秒扫读骨架`，口播提供完整因果逻辑与过渡钩子。
-3. **合并 PDF 盲拆串台**：跳过 `extract-pdf-manifest` 直接按页截图，容易误嵌其他子课题的代码或附表。
-4. **逆向改动用户已定稿论文**：遇到表述出入时，严禁触碰已提交/已过查重的主文档，一律将 PPT 与讲稿向主文档对齐。
+### Stage 5：三重交付门禁核验
+1. **字号与几何门禁**：确认 `compile_report.json` 中 `audit-typography`（含 CSS `<style>`、`transform="scale"` 折算与字符数加权中位数检查）及底层引擎几何检查全部 `0` 违规；
+2. **真机视觉巡检**：逐张检视 `visual-qa` 导出的 `contact_sheet_*.png`（或 HTML 模式的 `slide_NN_compare.png` 双栏对比图），修复任何文字越界、遮挡或孤字折行；
+3. **跨学科四端真值门禁**：运行 `audit-consistency`，确认 `N / n / mAP / F1 / NDCG / AUROC / Acc / HR / RMSE` 等核心锚点与主文档精确或四舍五入等价对齐，退出码为 `0` 后交付。
